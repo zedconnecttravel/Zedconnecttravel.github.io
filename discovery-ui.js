@@ -43,6 +43,46 @@ async function saveImport(records,kind,fileName){
   }
   status();
 }
+
+// Dedicated parser for the WhatFliesWhere airport-pair snapshot. This dataset
+// describes airport connectivity, not carrier-operated flights. Do not route it
+// through the carrier-record normalizer, which may reject its header/schema.
+function parseCSVRows(text){
+  const rows=[];let row=[],value='',quoted=false;
+  for(let i=0;i<text.length;i++){
+    const c=text[i];
+    if(c==='"'){if(quoted&&text[i+1]==='"'){value+='"';i++;}else quoted=!quoted;}
+    else if(c===','&&!quoted){row.push(value);value='';}
+    else if((c==='\n'||c==='\r')&&!quoted){if(c==='\r'&&text[i+1]==='\n')i++;row.push(value);if(row.some(v=>v!==''))rows.push(row);row=[];value='';}
+    else value+=c;
+  }
+  if(quoted)throw Error('CSV contains an unclosed quoted field.');
+  row.push(value);if(row.some(v=>v!==''))rows.push(row);
+  return rows;
+}
+function normalizeAirportNetworkCSV(text,fileName){
+  const rows=parseCSVRows(text);if(!rows.length)throw Error('The CSV is empty.');
+  const headers=rows.shift().map((v,i)=>String(v||'').replace(/^\uFEFF/,'').trim().toLowerCase());
+  const index=Object.fromEntries(headers.map((h,i)=>[h,i]));
+  const from=index.from_iata??index.origin??index.from;
+  const to=index.to_iata??index.destination??index.to;
+  const date=index.as_of??index.asof??index.snapshot_date;
+  if(from===undefined||to===undefined||date===undefined)throw Error('Airport-pair CSV needs from_iata, to_iata, and as_of columns. Found: '+headers.join(', '));
+  const source='WhatFliesWhere airport-pair snapshot (CC BY-NC 4.0)';
+  const records=[];let bad=0;const seen=new Set();
+  for(const cells of rows){
+    const origin=String(cells[from]||'').trim().toUpperCase();
+    const destination=String(cells[to]||'').trim().toUpperCase();
+    const as_of=String(cells[date]||'').trim();
+    if(!/^[A-Z]{3}$/.test(origin)||!/^[A-Z]{3}$/.test(destination)||origin===destination||!/^\d{4}-\d{2}-\d{2}$/.test(as_of)){bad++;continue;}
+    const d=new Date(as_of+'T00:00:00Z');if(Number.isNaN(d.getTime())||d.toISOString().slice(0,10)!==as_of){bad++;continue;}
+    const key=origin+'|'+destination;if(seen.has(key)){bad++;continue;}seen.add(key);
+    records.push({origin,destination,airline_code:'',source,as_of,kind:'network'});
+  }
+  if(!records.length)throw Error('No valid airport pairs were found. Check the IATA codes and as_of dates.');
+  return {records,bad,sourceName:fileName||'Airport-pair CSV'};
+}
+
 function renderLeg(l){
   let labels=l.carriers.length?l.carriers.map(c=>esc(c)+' · '+esc(airlines.find(a=>a.code_as_shown===c)?.airline_as_shown||'Carrier name not in directory')).join('<br>'):'Airline not included in airport-pair dataset';
   let sources=[...new Set(l.records.map(r=>r.source).filter(Boolean))];
@@ -79,10 +119,10 @@ function setup(){
       if(kind==='network')$('#importStatus').textContent='Reading '+file.name+'…';
       const raw=await file.text();
       $('#importStatus').textContent='Parsing '+file.name+' ('+(raw.length).toLocaleString()+' characters)…';
-      let parsed=E.parseCSV(raw),result=E.normalize(parsed,airportSet,kind);
-      parsed=null;
-      if(!result.records.length)throw Error('No valid records. Expected origin,destination or from_iata,to_iata.');
-      if(kind==='network'&&result.records.some(r=>!r.as_of))throw Error('Airport network file must include an as_of date.');
+      let result;
+      if(kind==='network') result=normalizeAirportNetworkCSV(raw,file.name);
+      else result=E.normalize(E.parseCSV(raw),airportSet,kind);
+      if(!result.records.length)throw Error('No valid records found in the selected file.');
       $('#importStatus').textContent='Saving '+result.records.length.toLocaleString()+' validated records to IndexedDB…';
       await saveImport(result.records,kind==='network'?'network':'manual',file.name);
       const savedCount=kind==='network'?network.length:extra.length;
