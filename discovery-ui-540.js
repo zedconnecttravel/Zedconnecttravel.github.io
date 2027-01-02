@@ -3,8 +3,8 @@
 'use strict';
 const $=s=>document.querySelector(s), E=window.ZED53, D=window.ZED540, coords=window.ZED540_COORDS||{};
 let graph=null;
-const currentGraph=()=>graph||(graph=D.build([...seed,...network,...extra],coords));
-let seed=[],network=[],extra=[],airportSet=new Set(),airlines=[],db=null, storageNote="", sessionOnly=false;
+const currentGraph=()=>graph||(graph=D.build([...seed,...network,...extra,...bts],coords));
+let bts=[], seed=[],network=[],extra=[],airportSet=new Set(),airlines=[],db=null, storageNote="", sessionOnly=false;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const get=(k)=>{try{return JSON.parse(localStorage.getItem(k)||'[]')}catch{return []}};
 const put=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}};
@@ -34,7 +34,7 @@ async function loadNetwork(){
 }
 function status(){
   const n=new Set(network.map(x=>x.origin+'|'+x.destination)).size;
-  $('#dataStatus').innerHTML='<b>'+seed.length+' inherited carrier records · '+n.toLocaleString()+' imported airport pairs · '+extra.length+' personal records</b><p>Airport network data: '+(network.length?(sessionOnly?'loaded for this session only; not saved':'loaded on this device'):'not loaded')+'. Carrier coverage and current operation are not confirmed.</p>';
+  $('#dataStatus').innerHTML='<b>'+seed.length+' inherited carrier records · '+n.toLocaleString()+' imported airport pairs · '+extra.length+' personal records · '+bts.length.toLocaleString()+' BTS historical carrier records</b><p>Airport network data: '+(network.length?(sessionOnly?'loaded for this session only; not saved':'loaded on this device'):'not loaded')+'. Carrier coverage and current operation are not confirmed.</p>';
 }
 async function saveImport(records,kind,fileName){
   if(kind==='network'){
@@ -105,8 +105,9 @@ const formatTime=m=>m===null?'N/A':Math.floor(m/60)+'h '+String(m%60).padStart(2
 const optionText=id=>$(id).selectedOptions[0]?.textContent||'';
 function renderLeg(l){
   let labels=l.carriers.length?l.carriers.map(c=>esc(c)+' · '+esc(airlines.find(a=>a.code_as_shown===c)?.airline_as_shown||'Carrier name not in directory')).join('<br>'):'Airline not included in airport-pair dataset';
+  let historical=l.records.filter(r=>r.kind==='bts').map(r=>esc(r.airline_code)+' · '+r.departures+' historical departures'+(r.block_minutes?' · avg block '+formatTime(r.block_minutes):'')+' · observed months '+esc(r.months)).join('<br>');
   let sources=[...new Set(l.records.map(r=>r.source).filter(Boolean))];
-  return '<div class="leg"><div class="leghead"><b>'+esc(l.origin)+' → '+esc(l.destination)+'</b><strong>'+formatTime(l.minutes)+'</strong></div><small>Estimated flight time'+(l.dist!==null?' · '+Math.round(l.dist).toLocaleString()+' km':'')+'</small><p>'+labels+'</p>'+(l.unknown?'<small class="warn">Operating airline unknown for at least one record.</small>':'')+'<small>'+l.records.map(r=>esc(r.kind==='network'?'Airport network snapshot':r.kind==='seed'?'Inherited source-linked record':'Personal import')+' · '+esc(r.as_of||'date not supplied')).join('<br>')+'</small>'+sources.map(s=>{let u=safeLink(s);return u?'<a target="_blank" rel="noopener noreferrer" href="'+esc(u)+'">Check route source ↗</a>':'<small>Source: '+esc(s)+'</small>'}).join('')+'</div>';
+  return '<div class="leg"><div class="leghead"><b>'+esc(l.origin)+' → '+esc(l.destination)+'</b><strong>'+formatTime(l.minutes)+'</strong></div><small>Estimated flight time'+(l.dist!==null?' · '+Math.round(l.dist).toLocaleString()+' km':'')+'</small><p>'+labels+'</p>'+(historical?'<small>Jan–Sep 2026 BTS history (not current schedules)<br>'+historical+'</small>':'')+(l.unknown?'<small class="warn">Operating airline unknown for at least one record.</small>':'')+'<small>'+l.records.map(r=>esc(r.kind==='bts'?'BTS historical carrier record':r.kind==='network'?'Airport network snapshot':r.kind==='seed'?'Inherited source-linked record':'Personal import')+' · '+esc(r.as_of||'date not supplied')).join('<br>')+'</small>'+sources.map(s=>{let u=safeLink(s);return u?'<a target="_blank" rel="noopener noreferrer" href="'+esc(u)+'">Check route source ↗</a>':'<small>Source: '+esc(s)+'</small>'}).join('')+'</div>';
 }
 function render(result,from,to,opt){
   let {routes,matched,unknown}=result;
@@ -139,7 +140,7 @@ function search(){
 }
 function setup(){
   let home=$('#home'),panel=document.createElement('div');panel.className='card';
-  panel.innerHTML='<h2>Worldwide route data · V5.4</h2><div id="dataStatus">Loading…</div><details id="dataDetails"><summary>Manage offline route data</summary><p>Import or refresh a current airport-pair CSV. Existing saved data stays on this device when updating the app.</p><a href="https://whatflieswhere.com/data/routes" target="_blank" rel="noopener noreferrer">Download worldwide route CSV ↗</a><label>Import airport-pair CSV<input type="file" id="networkFile" accept=".csv,text/csv"></label><label>Import carrier route CSV<input type="file" id="carrierFile" accept=".csv,text/csv"></label><button class="secondary" id="clearNetwork">Remove imported airport network</button><p><small>Noncommercial route data: WhatFliesWhere, CC BY-NC 4.0. Source: <a href="https://whatflieswhere.com/data/routes" target="_blank" rel="noopener noreferrer">whatflieswhere.com/data/routes</a>. Airport coordinates: <a href="https://ourairports.com/data/" target="_blank" rel="noopener noreferrer">OurAirports</a> (public domain); missing codes supplemented from the route snapshot. Airport-pair file contains no carrier names, schedules or fares. Do not publish personal agreement data.</small></p></details><div id="importStatus" role="status" aria-live="polite"></div>';
+  panel.innerHTML='<h2>Worldwide route data · V5.5</h2><div id="dataStatus">Loading…</div><details id="dataDetails"><summary>Manage offline route data</summary><p>Import or refresh a current airport-pair CSV. Existing saved data stays on this device when updating the app.</p><a href="https://whatflieswhere.com/data/routes" target="_blank" rel="noopener noreferrer">Download worldwide route CSV ↗</a><label>Import airport-pair CSV<input type="file" id="networkFile" accept=".csv,text/csv"></label><label>Import carrier route CSV<input type="file" id="carrierFile" accept=".csv,text/csv"></label><button class="secondary" id="clearNetwork">Remove imported airport network</button><p><small>Noncommercial route data: WhatFliesWhere, CC BY-NC 4.0. Source: <a href="https://whatflieswhere.com/data/routes" target="_blank" rel="noopener noreferrer">whatflieswhere.com/data/routes</a>. Airport coordinates: <a href="https://ourairports.com/data/" target="_blank" rel="noopener noreferrer">OurAirports</a> (public domain); missing codes supplemented from the route snapshot. Airport-pair file contains no carrier names, schedules or fares. Do not publish personal agreement data.</small></p></details><div id="importStatus" role="status" aria-live="polite"></div>';
   home.insertBefore(panel,$('#result'));
   const filter=$('#filters');
   filter.hidden=false;
@@ -183,13 +184,15 @@ let airportData=[];
 Promise.all([
   fetch('routes.json').then(r=>{if(!r.ok)throw Error('route file');return r.json();}),
   fetch('airports.json').then(r=>r.json()),
-  fetch('airlines.json').then(r=>r.json())
-]).then(async([s,a,l])=>{
+  fetch('airlines.json').then(r=>r.json()),
+  fetch('bts-routes-550.json').then(r=>{if(!r.ok)throw Error('BTS data unavailable');return r.json()}).catch(()=>null)
+]).then(async([s,a,l,h])=>{
+  if(Array.isArray(h))bts=h.map(([origin,destination,airline_code,unique_carrier,departures,block_minutes,distance_km,months])=>({origin,destination,airline_code,unique_carrier,departures,block_minutes,distance_km,months,kind:"bts",as_of:"2026-01 to 2026-09",source:"BTS T-100 Segment All Carriers"}));
   airportData=a;airportSet=new Set(a.map(x=>x.code));airlines=l;
   seed=E.normalize(s,airportSet,'seed').records;
   try{network=await loadNetwork();}catch(e){storageNote=(e.name||'Error')+': '+e.message;}
   extra=get('zed53extra');
   let legacy=get('zed51legs');if(legacy.length)extra.push(...E.normalize(legacy,airportSet,'legacy import').records);
-  setup();if(storageNote)$('#importStatus').textContent='Database startup: '+storageNote;hint('origin');hint('destination');
+  setup();if(!h)$('#importStatus').textContent='BTS data unavailable; existing route sources remain active.';if(storageNote)$('#importStatus').textContent='Database startup: '+storageNote;hint('origin');hint('destination');
 }).catch(e=>{$('#search').textContent='Route data unavailable';$('#result').textContent='Route data unavailable. '+(e&&e.message?e.message:'Open online once and reload.');});
 })();
